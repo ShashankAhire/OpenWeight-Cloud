@@ -1,3 +1,5 @@
+<img src="frontend/public/openweight-cloud.svg" width="100" alt="OpenWeight Cloud logo">
+
 # OpenWeight Cloud
 
 Mini is a single-user assistant for an Ollama model you choose. It runs on your EC2 instance or on your own machine. The React UI streams replies, shows tool results and file previews, and lets you resume conversations.
@@ -17,7 +19,7 @@ Configure AWS credentials and a region using your AWS profile or environment. Th
 Choose an Ollama model that supports tool calling. Deploy and connect in one command.
 
 ```sh
-python deploy.py --model qwen2.5:3b --instance-type t3.large --name openweight-cloud
+python deploy.py --model qwen2.5:3b --instance-type t3.large
 ```
 
 Open [OpenWeight Cloud](http://127.0.0.1:8787) when the terminal reports that the tunnel is running. Keep the terminal open. The app, model, files and shell run on EC2. The SSH tunnel only forwards the browser connection.
@@ -65,7 +67,7 @@ Open the local URL printed by Vite. The API uses `http://127.0.0.1:11434/v1` by 
 
 ## Using Mini
 
-Start a chat, select a workspace in the composer and try “Create notes.md with a short project checklist.” Open **Workspace files** to read the result. Ask Mini to edit the checklist to see a diff.
+Start a chat, select a workspace in the composer and try “Create notes.md with a short project checklist.” Click the folder name beside **Ask first** or open **Workspace files** to read the result. Ask Mini to edit the checklist to see a diff.
 
 | Operation | Behavior |
 | --- | --- |
@@ -73,7 +75,7 @@ Start a chat, select a workspace in the composer and try “Create notes.md with
 | Edit, move or delete a file | Review the proposed change and approve once or deny. Mini checks the file again before applying it. |
 | Run a terminal command | Review the exact command each time. Commands start in the workspace using cmd.exe on Windows or /bin/sh on Linux. |
 
-**A terminal command can reach beyond the workspace.** Only approve commands you understand, including any code they run. Commands have the permissions of the backend account, may access the network and may have lasting effects. The shell timeout is 30 seconds. Stopping generation does not undo completed operations or reliably stop a command already running. File tools handle UTF-8 text up to 100 KB. Tool responses sent to the model are truncated.
+**A terminal command can reach beyond the workspace.** Only approve commands you understand, including any code they run. Commands have the permissions of the backend account, may access the network and may have lasting effects. The shell timeout is 30 seconds. Stopping generation keeps the partial reply in your chat. It does not undo completed operations or reliably stop a command already running. File tools handle UTF-8 text up to 100 KB. Tool responses sent to the model are truncated.
 
 ### Workspaces and memory
 

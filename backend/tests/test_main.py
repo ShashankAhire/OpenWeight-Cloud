@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -52,6 +53,37 @@ class MiniTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         events = [json.loads(line) for line in response.text.splitlines()]
         return events[-1]["chat"]
+
+    def test_stop_preserves_partial_reply(self):
+        async def interrupted(messages, tools):
+            yield "Here is the first line."
+            await main.stop_chat(next(iter(main.stops)))
+            await asyncio.sleep(10)
+
+        with patch.object(main, "generate", interrupted):
+            chat = self.turn(text="Write a story")
+        saved = self.client.get("/api/chats/" + chat["id"]).json()
+        self.assertEqual(saved["messages"][-1], dict(role="assistant",
+                         content="Here is the first line.", stopped=True))
+        continued = self.turn(id=chat["id"], text="Continue")
+        self.assertEqual(continued["messages"][-3], saved["messages"][-1])
+
+    def test_fake_result_does_not_execute(self):
+        async def fake(messages, tools):
+            yield "Tool result: create_file ghost.txt"
+            yield []
+        with patch.object(main, "generate", fake):
+            chat = self.turn(text="Create ghost.txt")
+        self.assertIn("couldn't verify", chat["messages"][-1]["content"])
+        self.assertFalse((self.root / "ghost.txt").exists())
+
+    def test_history_preserves_real_calls(self):
+        self.outputs = [call("create_file", path="test1.txt", content="first line")]
+        chat = self.turn(text="Create a file")
+        messages = main.context(chat)
+        self.assertEqual(messages[2]["tool_calls"][0]["id"], messages[3]["tool_call_id"])
+        self.assertEqual(messages[3]["role"], "tool")
+        self.assertIn("test1.txt", self.client.get("/api/files").json()["entries"])
 
     def test_health(self):
         with patch.object(main.client, "with_options") as model:

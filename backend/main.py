@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import re
+from contextlib import suppress
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -23,6 +25,11 @@ client = AsyncOpenAI(base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:114
                      api_key=os.getenv("OLLAMA_API_KEY", "ollama"), timeout=180, max_retries=0)
 PREFS = DATA / "preferences.json"
 busy = asyncio.Lock()
+stops: dict[str, asyncio.Event] = {}
+FAKE_RESULT = re.compile(r"^\s*[*`]*Tool result\s*:", re.I)
+ACTION_CLAIM = re.compile(
+    r"\b(?:created|edited|updated|deleted|modified|renamed|moved|saved|wrote|appended)\b", re.I
+)
 
 
 @asynccontextmanager
@@ -46,6 +53,15 @@ async def protect(request: Request, call_next):
     result.headers["Cache-Control"] = "no-store"
     result.headers["X-Frame-Options"] = "DENY"
     return result
+
+
+@app.post("/api/chats/{key}/stop")
+async def stop_chat(key: str):
+    signal = stops.get(key)
+    if signal:
+        signal.set()
+    return {"stopping": bool(signal)}
+
 
 
 @app.get("/api/health")
@@ -164,12 +180,24 @@ def context(chat):
     for item in reversed(chat["messages"]):
         role, text = item["role"], item["content"]
         if role == "action":
-            role = "assistant"
-            text = "Tool result: " + item["name"] + " " + item["label"] + "\n" + text[:3000]
-        if len(text) > budget:
+            # Keep tool protocol separate from assistant prose. Older saves without
+            # call metadata cannot be replayed as authentic function calls.
+            call = item.get("call")
+            if not call:
+                continue
+            group = [{"role": "assistant", "content": None, "tool_calls": [call]},
+                     {"role": "tool", "tool_call_id": call["id"], "content": text[:3000]}]
+        elif role == "assistant" and FAKE_RESULT.match(text):
+            continue
+        else:
+            group = [{"role": role, "content": text}]
+        cost = sum(len(entry.get("content") or "") for entry in group)
+        if role == "action":
+            cost += len(call["function"]["arguments"])
+        if cost > budget:
             break
-        recent.append({"role": role, "content": text})
-        budget -= len(text)
+        recent.extend(reversed(group))
+        budget -= cost
     return [{"role": "system", "content": prompt}, *reversed(recent)]
 
 
@@ -203,7 +231,31 @@ async def generate(messages, tools):
     yield list(calls.values())
 
 
-async def run(chat, body, root):
+async def interruptible(source, signal):
+    """Wake immediately on Stop, including while waiting for the first token."""
+    stopped = asyncio.create_task(signal.wait())
+    try:
+        while not signal.is_set():
+            token = asyncio.create_task(source.__anext__())
+            try:
+                await asyncio.wait((stopped, token), return_when=asyncio.FIRST_COMPLETED)
+                if stopped.done():
+                    return
+                part = token.result()
+            except StopAsyncIteration:
+                return
+            finally:
+                if not token.done():
+                    token.cancel()
+                    with suppress(asyncio.CancelledError, StopAsyncIteration):
+                        await token
+            yield part
+    finally:
+        stopped.cancel()
+        await source.aclose()
+
+
+async def run(chat, body, root, signal):
     messages = context(chat)
     if body.decision:
         pending = chat.pop("pending")
@@ -215,14 +267,21 @@ async def run(chat, body, root):
         pending, calls = None, []
     yield event(chat=chat)
     tools = True
+    retried = False
+    acted = False
     for step in range(10):
+        if signal.is_set():
+            return
         if not calls:
             reply = ""
             try:
-                async for part in generate(messages, tools):
+                sent = 0
+                async for part in interruptible(generate(messages, tools), signal):
                     if isinstance(part, str):
                         reply += part
-                        yield event(delta=part)
+                        if not FAKE_RESULT.match(reply) and not "tool result:".startswith(reply.lower().lstrip()):
+                            yield event(delta=reply[sent:])
+                            sent = len(reply)
                     else:
                         calls = part
             except BadRequestError as error:
@@ -232,7 +291,26 @@ async def run(chat, body, root):
                     yield event(warning="This model rejected tools. Continuing in chat mode.")
                     continue
                 raise
+            if signal.is_set():
+                if sent:
+                    chat["messages"].append(dict(role="assistant", content=reply[:sent], stopped=True))
+                    save(chat)
+                yield event(chat=chat)
+                return
             if not calls:
+                # Never parse model prose into commands. Request a real tool call
+                # once, then explicitly report the lack of a verified action.
+                if FAKE_RESULT.match(reply) or (not acted and ACTION_CLAIM.search(reply)
+                        and re.search(r"\bfile\b|\w+\.\w+", reply, re.I)):
+                    if not retried and tools and not acted:
+                        retried = True
+                        messages[0]["content"] += (
+                            "\nUse the actual function calling API for this request. "
+                            "Do not simulate tool results or claim a file changed."
+                        )
+                        yield event(chat=chat)
+                        continue
+                    reply = "I couldn't verify that operation. Check Workspace files before continuing."
                 if not reply.strip():
                     raise ValueError("Empty model reply. Try a smaller request.")
                 chat["messages"].append(dict(role="assistant", content=reply))
@@ -243,6 +321,8 @@ async def run(chat, body, root):
         if len(calls) > 8:
             raise ValueError("Too many tool requests. Try a smaller task.")
         while calls:
+            if signal.is_set():
+                return
             call = calls[0]
             fn = call["function"]
             name = fn["name"]
@@ -263,7 +343,9 @@ async def run(chat, body, root):
                     return
             except (OSError, ValueError, TypeError) as error:
                 result = f"Error: {error}"
-            chat["messages"].append(dict(role="action", name=name, label=label, content=result[:8000]))
+            acted = True
+            chat["messages"].append(dict(role="action", name=name, label=label,
+                                         call=call, content=result[:8000]))
             messages.append(dict(role="tool", tool_call_id=call["id"], content=result[:5000]))
             calls.pop(0)
             save(chat)
@@ -291,15 +373,19 @@ async def chat(body: Turn):
         thread["messages"].append(dict(role="user", content=body.text.strip()))
         save(thread)
 
+    signal = asyncio.Event()
+    stops[thread["id"]] = signal
+
     async def stream():
         try:
-            async for line in run(thread, body, root):
+            async for line in run(thread, body, root, signal):
                 yield line
         except APIError as error:
             yield event(error=f"Model request failed ({type(error).__name__}). Check the model server and context size.")
         except (ValueError, OSError) as error:
             yield event(error=str(error))
         finally:
+            stops.pop(thread["id"], None)
             busy.release()
 
     await busy.acquire()

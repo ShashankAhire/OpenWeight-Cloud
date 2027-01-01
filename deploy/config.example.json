@@ -1,6 +1,5 @@
 {
   "model": "qwen2.5:0.5b",
-  "name": "openweight-cloud",
   "instance_type": "t3.medium",
   "region": null,
   "bot_name": "Mini",

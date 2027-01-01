@@ -14,6 +14,8 @@ class DeploymentTests(unittest.TestCase):
             options = deploy.resolve_options(deploy.parse_args())
         self.assertIn('MODEL_NAME="demo:3b"', deploy.make_env_file(options))
         self.assertEqual(options["bot_name"], "Mini")
+        with patch.object(sys, "argv", args), patch.object(deploy, "read_config", return_value={"name": "old-name"}):
+            self.assertEqual(deploy.resolve_options(deploy.parse_args())["name"], "OpenWeight Cloud")
         with patch.object(deploy, "run_command") as run:
             deploy.provision_ec2("server", Path("key"), options)
             script = run.call_args.args[0][-1]

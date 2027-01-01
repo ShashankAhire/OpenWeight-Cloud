@@ -567,3 +567,22 @@ summary span,
     overflow: auto;
   }
 }
+
+.workspace {
+  min-width: 0;
+  max-width: 44%;
+}
+.workspace span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bar label {
+  position: relative;
+}
+.bar select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+}

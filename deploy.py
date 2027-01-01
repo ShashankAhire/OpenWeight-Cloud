@@ -31,7 +31,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Deploy or destroy OpenWeight Cloud on AWS EC2.")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="Local JSON config file.")
     parser.add_argument("--model", help="Ollama model name (default: qwen2.5:0.5b).")
-    parser.add_argument("--name", help="EC2 Name tag (default: openweight-cloud).")
     parser.add_argument("--instance-type", help="EC2 instance type (default: t3.medium).")
     parser.add_argument("--region", help="AWS region (otherwise use config/AWS defaults).")
     parser.add_argument("--bot-name", help="Assistant name (default: Mini).")
@@ -97,7 +96,7 @@ def resolve_options(args: argparse.Namespace) -> Dict[str, Any]:
     bot_name = choose(args.bot_name, config, "bot_name", "Mini")
     options = {
         "model": choose(args.model, config, "model", "qwen2.5:0.5b"),
-        "name": choose(args.name, config, "name", "openweight-cloud"),
+        "name": "OpenWeight Cloud",
         "instance_type": choose(args.instance_type, config, "instance_type", "t3.medium"),
         "region": choose(args.region, config, "region", None),
         "bot_name": bot_name,
@@ -117,8 +116,6 @@ def validate_options(options: Dict[str, Any]) -> None:
             raise ValueError("{} must be a non-empty string.".format(key.replace("_", " ").title()))
         if "\n" in options[key] or "\r" in options[key]:
             raise ValueError("{} cannot contain newlines.".format(key.replace("_", " ").title()))
-    if len(options["name"]) > 128:
-        raise ValueError("The EC2 name must be 128 characters or fewer.")
     if len(options["bot_name"]) > 100 or len(options["system_prompt"]) > 8000:
         raise ValueError("Bot name or system prompt is too long.")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*", options["model"]):

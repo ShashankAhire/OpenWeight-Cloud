@@ -29,7 +29,13 @@ import {
 const Answer = lazy(() => import("./Answer"))
 
 type Summary = { id: string; title: string; workspace: number }
-type Item = { role: string; content: string; name?: string; label?: string }
+type Item = {
+  stopped?: boolean
+  role: string
+  content: string
+  name?: string
+  label?: string
+}
 type Review = { name: string; label: string; preview: string; token: string }
 type Chat = Summary & { messages: Item[]; pending?: Review }
 type Health = {
@@ -60,30 +66,7 @@ async function api(path: string, method = "GET", data?: unknown) {
   return (await request(path, method, data)).json()
 }
 function Orb() {
-  return (
-    <svg className="orb" viewBox="0 0 100 100" aria-hidden="true">
-      <defs>
-        <linearGradient id="mini" x1="0" y1="0" x2=".85" y2="1">
-          <stop stopColor="#8be9ff" />
-          <stop offset=".52" stopColor="#9981ff" />
-          <stop offset="1" stopColor="#edb6ff" />
-        </linearGradient>
-      </defs>
-      {Array.from({ length: 22 }, (_, i) => (
-        <ellipse
-          key={i}
-          cx="50"
-          cy="50"
-          rx="42"
-          ry={19 + i * 0.38}
-          transform={"rotate(" + i * 8 + " 50 50)"}
-          fill="none"
-          stroke="url(#mini)"
-          strokeWidth="1.5"
-        />
-      ))}
-    </svg>
-  )
+  return <img className="orb" src="/openweight-cloud.svg" alt="" />
 }
 function Message({ item }: { item: Item }) {
   if (item.role === "action")
@@ -105,6 +88,7 @@ function Message({ item }: { item: Item }) {
         <Suspense fallback={item.content}>
           <Answer content={item.content} />
         </Suspense>
+        {item.stopped && <small>Stopped</small>}
       </div>
     </article>
   )
@@ -147,7 +131,17 @@ export default function App() {
     entries?: string[]
     text?: string
   }>({ path: "." })
-  const controller = useRef<AbortController | null>(null)
+  const [running, setRunning] = useState("")
+  const [stopping, setStopping] = useState(false)
+  async function stop() {
+    setStopping(true)
+    try {
+      await api("chats/" + running + "/stop", "POST")
+    } catch (e) {
+      fail(e as Error)
+      setStopping(false)
+    }
+  }
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const pending = chat?.pending
@@ -216,8 +210,7 @@ export default function App() {
   }
   async function send(approve?: boolean) {
     if (loading || (!pending && !draft.trim())) return
-    const abort = new AbortController()
-    controller.current = abort
+
     busy(true)
     alertUser("")
     stream("")
@@ -233,7 +226,6 @@ export default function App() {
         method: "POST",
         headers: { "X-Mini": "1", "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: abort.signal,
       })
       if (!result.ok || !result.body) {
         const detail = (await result.json().catch(() => ({}))).detail
@@ -256,6 +248,7 @@ export default function App() {
         for (const line of lines) {
           const data = JSON.parse(line)
           if (data.chat) {
+            setRunning(data.chat.id)
             active(data.chat)
             stream("")
           }
@@ -265,13 +258,11 @@ export default function App() {
         }
       }
     } catch (e) {
-      if (abort.signal.aborted) {
-        alertUser("Stopped. Completed actions are saved.")
-        stream("")
-      } else fail(e as Error)
+      fail(e as Error)
     } finally {
       busy(false)
-      controller.current = null
+      setRunning("")
+      setStopping(false)
       refresh().catch(fail)
       input.current?.focus()
     }
@@ -494,22 +485,31 @@ export default function App() {
               }}
             />
             <div className="bar">
-              <label title={root}>
+              <button
+                className="workspace"
+                title={"Open workspace files - " + root}
+                onClick={() => browse().catch(fail)}
+              >
                 <FolderOpen />
-                <select
-                  aria-label="Workspace"
-                  disabled={!!chat || loading}
-                  value={index}
-                  onChange={(e) => choose(+e.target.value)}
-                >
-                  {(info?.workspaces || ["workspace"]).map((p, i) => (
-                    <option key={p} value={i}>
-                      {p.split(/[\\/]/).pop()}
-                    </option>
-                  ))}
-                </select>
-                {!chat && <ChevronDown />}
-              </label>
+                <span>{root.split(/[\\/]/).pop()}</span>
+              </button>
+              {!chat && (info?.workspaces.length ?? 0) > 1 && (
+                <label title="Change workspace">
+                  <select
+                    aria-label="Change workspace"
+                    disabled={loading}
+                    value={index}
+                    onChange={(e) => choose(+e.target.value)}
+                  >
+                    {info?.workspaces.map((p, i) => (
+                      <option value={i} key={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown />
+                </label>
+              )}
               <button
                 title="Tool permissions"
                 onClick={() => show("permissions")}
@@ -521,7 +521,8 @@ export default function App() {
                 <button
                   className="send"
                   title="Stop"
-                  onClick={() => controller.current?.abort()}
+                  disabled={!running || stopping}
+                  onClick={stop}
                 >
                   <Square />
                 </button>
@@ -619,6 +620,9 @@ export default function App() {
                 <h2>Workspace files</h2>
                 <small>{root}</small>
                 <p>{file.path}</p>
+                <button onClick={() => browse(file.path).catch(fail)}>
+                  Refresh
+                </button>
                 {file.path !== "." && (
                   <button
                     onClick={() =>
