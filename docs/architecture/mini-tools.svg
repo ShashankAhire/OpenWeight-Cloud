@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" role="img" aria-labelledby="title desc">
+  <title id="title">How Mini handles a request</title>
+  <desc id="desc">Mini stores chats and preferences in JSON, exchanges prompts and responses with Ollama and checks permissions for tool calls. File edits and commands wait for explicit approval.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#b7a5ff"/>
+    </marker>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#f5f4ff;text-anchor:middle}
+      .cap{font-size:15px;font-weight:bold;letter-spacing:1.8px;fill:#bcacff}
+      .name{font-size:22px;font-weight:bold}
+      .note{font-size:17px;fill:#c5c6d6}
+      .link{fill:none;stroke:#b7a5ff;stroke-width:2;marker-end:url(#tip)}
+    </style>
+  </defs>
+  <rect width="1000" height="420" rx="18" fill="#13131c"/>
+  <text x="500" y="40" class="cap">HOW MINI HANDLES A REQUEST</text>
+  <g fill="#252530" stroke="#494959">
+    <rect x="30" y="76" width="254" height="100" rx="14"/>
+    <rect x="716" y="76" width="254" height="100" rx="14"/>
+  </g>
+  <rect x="366" y="76" width="268" height="100" rx="14" fill="#33294d" stroke="#ad94fa"/>
+  <path class="link" marker-start="url(#tip)" d="M288 126H362"/>
+  <path class="link" marker-start="url(#tip)" d="M638 126H712"/>
+  <text x="157" y="117" class="name">JSON memory</text>
+  <text x="157" y="149" class="note">Chats and preferences</text>
+  <text x="500" y="117" class="name">Mini · FastAPI</text>
+  <text x="500" y="149" class="note">Streams replies to chat</text>
+  <text x="843" y="117" class="name">Ollama</text>
+  <text x="843" y="149" class="note">Replies or requests tools</text>
+  <path class="link" d="M500 176V213"/>
+  <rect x="367" y="217" width="266" height="50" rx="25" fill="#211e30" stroke="#756994"/>
+  <text x="500" y="249" font-size="19">Check tool permissions</text>
+  <path class="link" d="M367 242H252V296"/>
+  <path class="link" d="M633 242H748V296"/>
+  <rect x="30" y="300" width="444" height="94" rx="14" fill="#182d2c" stroke="#43776e"/>
+  <rect x="526" y="300" width="444" height="94" rx="14" fill="#302820" stroke="#81633f"/>
+  <text x="252" y="336" class="cap" style="fill:#8ae1d1">AUTOMATIC</text>
+  <text x="252" y="368" class="note">List, search, read and create files or folders</text>
+  <text x="748" y="336" class="cap" style="fill:#ffd495">APPROVE EACH ACTION</text>
+  <text x="748" y="368" class="note">Edit, move, delete or run a shell command</text>
+</svg>

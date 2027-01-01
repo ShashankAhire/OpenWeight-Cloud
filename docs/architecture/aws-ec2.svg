@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="338" viewBox="0 0 1000 338" role="img" aria-labelledby="title desc">
+  <title id="title">OpenWeight Cloud on AWS EC2</title>
+  <desc id="desc">An SSH tunnel forwards local port 8787 to Apache on the EC2 loopback interface. Apache serves the UI and proxies API calls to FastAPI, which calls Ollama.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#b7a5ff"/>
+    </marker>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#f5f4ff}
+      .cap{font-size:15px;font-weight:bold;letter-spacing:1.8px;fill:#bcacff}
+      .name{font-size:22px;font-weight:bold}
+      .note{font-size:17px;fill:#c5c6d6}
+      .port{font:16px monospace;fill:#8ae1d1}
+      .icon{fill:none;stroke:#c3b4ff;stroke-width:2.3;stroke-linejoin:round;stroke-linecap:round}
+      .link{fill:none;stroke:#b7a5ff;stroke-width:2;marker-start:url(#tip);marker-end:url(#tip)}
+    </style>
+  </defs>
+  <rect width="1000" height="338" rx="18" fill="#13131c"/>
+  <rect x="342" y="20" width="638" height="298" rx="15" fill="#1d1b2b" stroke="#5b507b"/>
+  <text x="30" y="57" class="cap">YOUR COMPUTER</text>
+  <text x="368" y="57" class="cap">AWS EC2  /  AMAZON LINUX 2023</text>
+  <g fill="#282733" stroke="#494959">
+    <rect x="26" y="87" width="190" height="150" rx="13"/>
+    <rect x="366" y="87" width="166" height="150" rx="13"/>
+    <rect x="586" y="87" width="156" height="150" rx="13"/>
+    <rect x="796" y="87" width="160" height="150" rx="13"/>
+  </g>
+  <g class="icon">
+    <path d="M102 111h38v26h-38zM102 119h38m-32-4h1m5 0h1"/>
+    <path d="M431 110h36v12h-36zM431 128h36v12h-36zM437 116h2m-2 18h2"/>
+    <path d="m656 113-11 12 11 12m16-24 11 12-11 12m-5-28-6 32"/>
+    <path d="m876 107 21 11-21 11-21-11zM855 125l21 11 21-11m-42 7 21 11 21-11"/>
+    <rect x="269" y="118" width="22" height="17" rx="3"/>
+    <path d="M273 118v-6a7 7 0 0 1 14 0v6m-7 7v3"/>
+  </g>
+  <path class="link" d="M219 162H363"/>
+  <path class="link" d="M535 162H583"/>
+  <path class="link" d="M745 162H793"/>
+  <g text-anchor="middle">
+    <g class="name">
+      <text x="121" y="171">Browser</text>
+      <text x="449" y="171">Apache</text>
+      <text x="664" y="171">FastAPI</text>
+      <text x="876" y="171">Ollama</text>
+    </g>
+    <g class="port">
+      <text x="121" y="209">127.0.0.1:8787</text>
+      <text x="449" y="209">:80</text>
+      <text x="664" y="209">:8000</text>
+      <text x="876" y="209">:11434</text>
+      <text x="281" y="192">SSH :22</text>
+    </g>
+    <g class="note">
+      <text x="281" y="218">Your IP /32</text>
+      <text x="559" y="146">/api</text>
+      <text x="769" y="146">/v1</text>
+      <text x="449" y="279">Serves React</text>
+      <text x="664" y="279">Runs Mini</text>
+      <text x="876" y="279">Hosts the model</text>
+    </g>
+  </g>
+</svg>

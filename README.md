@@ -16,17 +16,26 @@ python -m pip install -r deploy/requirements.txt
 
 Configure AWS credentials and a region using your AWS profile or environment. The deployer uses STS to verify identity, SSM or EC2 to find an Amazon Linux 2023 image, and EC2 to manage the instance, networking, tags and key pair. Use a region with a default VPC and a public subnet. If SSM denies access to the public image parameter, the script reports the AWS error code and uses EC2 DescribeImages. A successful fallback needs no IAM changes. Keep AWS credentials out of the repository.
 
-Choose an Ollama model that supports tool calling. Deploy and connect in one command.
+### Recommended deployment from PowerShell
 
-```sh
-python deploy.py --model qwen2.5:3b --instance-type t3.large
+Run both lines in the same PowerShell window from the repository root. The first line looks up your public IPv4 address. The second uses `/32` to allow SSH from that single address. Choose an Ollama model that supports tool calling.
+
+```powershell
+$myIP = (Invoke-RestMethod https://checkip.amazonaws.com).Trim()
+python deploy.py --model qwen2.5:3b --instance-type t3.large --ssh-cidr "$myIP/32"
 ```
+
+**Keep `--ssh-cidr` in the command.** Without this flag or an `ssh_cidr` setting in `deploy/config.json`, the default rule allows SSH from all IPv4 addresses (`0.0.0.0/0`). If your public IP changes, update the instance security group's inbound SSH rule (TCP port 22) to your new IPv4 address with `/32` before reconnecting.
 
 Open [OpenWeight Cloud](http://127.0.0.1:8787) when the terminal reports that the tunnel is running. Keep the terminal open. The app, model, files and shell run on EC2. The SSH tunnel only forwards the browser connection.
 
+![The browser connects to local port 8787. An SSH tunnel from your allowed IP forwards traffic to Apache on EC2, which serves the React UI and proxies API requests to FastAPI.](docs/architecture/aws-ec2.svg)
+
+### Deployment and cleanup
+
 - The script builds the UI locally, provisions the instance, installs Ollama, pulls your model, upgrades pip in the backend virtual environment and configures Apache and FastAPI. It waits up to five minutes for the API to report the selected model as available. The summary shows elapsed deployment time before SSH forwarding starts. You do not need Ollama on your laptop for EC2 deployment.
 - The defaults are `qwen2.5:0.5b`, `t3.medium` and a 20 GB gp3 root volume. Size the instance and disk for the model. Small models may struggle with tool calls. The health check verifies model availability, not inference quality or memory fit.
-- The security group allows SSH only. The default SSH source is `0.0.0.0/0`. Supply `--ssh-cidr YOUR_PUBLIC_IPV4/32` to restrict access. Keep your private key and `.deploy/state.json` safe.
+- Keep your private key and `.deploy/state.json` safe. The deployment script uses them to reconnect and clean up resources.
 - Copy `deploy/config.example.json` to `deploy/config.json` for personal defaults. CLI flags take precedence. Use `python deploy.py --help` for options.
 - Ctrl+C closes the tunnel. **The EC2 instance continues running and incurring charges.** Reconnect with `python deploy.py --connect`.
 - Back up wanted data before running `python deploy.py --destroy`. Confirming termination deletes the instance and root disk including Mini's chats and files. The script tracks one deployment per checkout.
@@ -66,6 +75,8 @@ npm run dev
 Open the local URL printed by Vite. The API uses `http://127.0.0.1:11434/v1` by default. For an isolated compatibility test with LM Studio, temporarily set `OLLAMA_BASE_URL=http://127.0.0.1:1234/v1` and `MODEL_NAME` to the loaded model ID in the backend process. No provider changes are needed for ordinary Ollama use.
 
 ## Using Mini
+
+![Mini's FastAPI backend exchanges messages with Ollama and saves chat history and preferences in JSON. Reads and creates run automatically. Edits, moves, deletions and commands require approval.](docs/architecture/mini-tools.svg)
 
 Start a chat, select a workspace in the composer and try “Create notes.md with a short project checklist.” Click the folder name beside **Ask first** or open **Workspace files** to read the result. Ask Mini to edit the checklist to see a diff.
 
