@@ -1,18 +1,28 @@
 [Unit]
-Description=Shanks Bot FastAPI backend
+Description=OpenWeight Cloud FastAPI backend
 # Start after networking and the local Ollama model service are available.
 After=network-online.target ollama.service
 
 [Service]
 Type=simple
-User=ec2-user
+User=mini
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+IPAddressDeny=link-local
+ReadWritePaths=/var/lib/mini
+UMask=0077
+Environment=MINI_DATA=/var/lib/mini/data
+Environment=MINI_WORKSPACES=/var/lib/mini/workspace
 WorkingDirectory=/opt/chatbot/backend
 # Load the selected model and optional branding/prompt overrides.
 EnvironmentFile=/opt/chatbot/backend/.env
 # Keep model settings here so the app code stays easy to run locally.
 Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434/v1
 Environment=MODEL_NAME=qwen2.5:0.5b
-# Listen only on localhost; Apache is the public entry point.
+# Listen only on localhost; Apache accepts tunneled connections.
 ExecStart=/opt/chatbot/backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=3
