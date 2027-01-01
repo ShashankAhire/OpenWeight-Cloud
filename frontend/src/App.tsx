@@ -1,309 +1,663 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
-import { Bot, LoaderCircle, MessageCircle, Plus, Send, Sparkles, User } from "lucide-react"
+import { lazy, Suspense, useState, useRef, useEffect } from "react"
+import {
+  ArrowUp,
+  ArrowUpLeft,
+  Brain,
+  ChevronDown,
+  CodeXml,
+  File,
+  FilePlus2,
+  Folder,
+  FolderOpen,
+  Menu,
+  MessageSquare,
+  Moon,
+  PanelLeft,
+  Pencil,
+  Plus,
+  Search,
+  Square,
+  Sun,
+  Terminal,
+  Trash2,
+  X,
+  Cpu,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react"
 
-import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+const Answer = lazy(() => import("./Answer"))
 
-type ChatMessage = {
-  role: "user" | "assistant"
+type Summary = { id: string; title: string; workspace: number }
+type Item = {
+  stopped?: boolean
+  role: string
   content: string
+  name?: string
+  label?: string
 }
-
-type HealthInfo = {
+type Review = { name: string; label: string; preview: string; token: string }
+type Chat = Summary & { messages: Item[]; pending?: Review }
+type Health = {
   model: string
   bot_name: string
+  ok: boolean
+  workspaces: string[]
 }
+type Panel = "files" | "memory" | "permissions" | null
 
-const suggestions = [
-  "Explain a topic in simple terms",
-  "Help me brainstorm an idea",
-  "What can you help me with?",
-]
-
-export function App() {
-  // Keep chat history in this page only; a refresh starts a new conversation.
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [draft, setDraft] = useState("")
-  const [isSending, setIsSending] = useState(false)
-  const [error, setError] = useState("")
-  const [healthInfo, setHealthInfo] = useState<HealthInfo | null>(null)
-  const [isHealthLoading, setIsHealthLoading] = useState(true)
-  const bottomRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    // Read the deployed model and bot name from the lightweight health endpoint.
-    fetch("/api/health")
-      .then((response) => {
-        if (!response.ok) throw new Error("Health check failed")
-        return response.json() as Promise<Partial<HealthInfo>>
-      })
-      .then((data) => {
-        if (data.model && data.bot_name) {
-          setHealthInfo({ model: data.model, bot_name: data.bot_name })
-        }
-      })
-      .catch(() => setHealthInfo(null))
-      .finally(() => setIsHealthLoading(false))
-  }, [])
-
-  useEffect(() => {
-    // Keep the browser tab title in sync with configured bot branding.
-    document.title = healthInfo?.bot_name ?? "Shanks Bot"
-  }, [healthInfo])
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [messages, isSending])
-
-  async function sendMessage(text = draft) {
-    const content = text.trim()
-    if (!content || isSending) return
-
-    // Add the question locally so it appears while the model is working.
-    const nextMessages: ChatMessage[] = [...messages, { role: "user", content }]
-    setMessages(nextMessages)
-    setDraft("")
-    setError("")
-    setIsSending(true)
-
-    try {
-      // Send prior turns too, so the model can follow the conversation.
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMessages }),
-      })
-      // Read text first because proxy errors may be HTML instead of JSON.
-      const responseText = await response.text()
-      const contentType = response.headers.get("content-type") ?? ""
-      let result: { reply?: unknown; detail?: unknown } = {}
-
-      if (responseText && contentType.includes("json")) {
-        try {
-          const parsed: unknown = JSON.parse(responseText)
-          if (typeof parsed === "object" && parsed !== null) {
-            result = {
-              reply: "reply" in parsed ? parsed.reply : undefined,
-              detail: "detail" in parsed ? parsed.detail : undefined,
-            }
-          }
-        } catch {
-          if (response.ok) {
-            throw new Error("The server returned an invalid response. Please try again.")
-          }
-        }
-      }
-
-      if (!response.ok) {
-        const detail = typeof result.detail === "string" ? result.detail : ""
-        throw new Error(detail || `Request failed (${response.status}).`)
-      }
-      if (typeof result.reply !== "string" || !result.reply.trim()) {
-        throw new Error("The model returned an empty reply. Please try again.")
-      }
-
-      setMessages([...nextMessages, { role: "assistant", content: result.reply }])
-    } catch (caughtError) {
-      // Remove the unsent turn and put its text back so it can be retried.
-      setMessages(messages)
-      setDraft(content)
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "The request could not be completed.",
-      )
-    } finally {
-      setIsSending(false)
-    }
+async function request(path: string, method = "GET", data?: unknown) {
+  const result = await fetch("/api/" + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Mini": "1" },
+    body: JSON.stringify(data),
+  })
+  if (!result.ok) {
+    const detail = (await result.json().catch(() => ({}))).detail
+    throw new Error(
+      typeof detail === "string"
+        ? detail
+        : "Request failed. Check the backend and try again."
+    )
   }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void sendMessage()
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault()
-      void sendMessage()
-    }
-  }
-
-  function startNewChat() {
-    setMessages([])
-    setDraft("")
-    setError("")
-  }
-
+  return result
+}
+async function api(path: string, method = "GET", data?: unknown) {
+  return (await request(path, method, data)).json()
+}
+function Orb() {
+  return <img className="orb" src="/openweight-cloud.svg" alt="" />
+}
+function Message({ item }: { item: Item }) {
+  if (item.role === "action")
+    return (
+      <details>
+        <summary>
+          <Terminal />
+          {item.name?.replaceAll("_", " ")} <span>{item.label}</span>
+          <ChevronDown />
+        </summary>
+        <pre>{item.content}</pre>
+      </details>
+    )
+  if (item.role === "user") return <div className="user">{item.content}</div>
   return (
-    <div className="chat-background flex min-h-screen flex-col text-foreground">
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-5 sm:px-8 sm:py-7">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-            <MessageCircle className="size-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight sm:text-base">{healthInfo?.bot_name ?? "Shanks Bot"}</h1>
-            <p className="text-xs text-muted-foreground">A chat with my locally hosted model</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-3">
-          <div className="hidden items-center gap-2 rounded-full border border-border/70 bg-card/70 px-3 py-1.5 text-xs text-muted-foreground sm:flex">
-            <span className="size-1.5 rounded-full bg-emerald-500" />
-            {healthInfo?.model ?? (isHealthLoading ? "Loading model…" : "Model unavailable")} · local model
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={startNewChat}
-            disabled={isSending}
-            className="h-9 gap-2 rounded-xl bg-card/75 px-3"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">New chat</span>
-            <span className="sm:hidden">New</span>
-          </Button>
-        </div>
-      </header>
-
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pb-5 sm:px-8 sm:pb-8">
-        <div className="mb-5 px-1 sm:mb-6">
-          <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Personal model playground</p>
-          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Chat with my model</h2>
-        </div>
-
-        <section className="flex min-h-[64vh] flex-1 flex-col overflow-hidden rounded-[1.75rem] border border-border/70 bg-card/85 shadow-[0_20px_70px_-40px_rgba(15,23,42,0.25)] backdrop-blur-sm sm:min-h-[68vh]">
-          <div
-            aria-label="Conversation"
-            aria-live="polite"
-            className="flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8"
-          >
-            {messages.length === 0 ? (
-              <div className="mx-auto flex min-h-[42vh] max-w-2xl flex-col items-center justify-center text-center">
-                <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-primary/5 text-primary">
-                  <Sparkles className="size-6" aria-hidden="true" />
-                </div>
-                <h3 className="text-lg font-semibold tracking-tight sm:text-xl">Start with a question</h3>
-                <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-                  I&apos;m {healthInfo?.bot_name ?? "Shanks Bot"}, created by Shashank Ahire, a Cloud Platform Engineer. Ask me anything and try out the model running on my server. Your conversation stays in this tab.
-                </p>
-                <div className="mt-7 flex max-w-xl flex-wrap justify-center gap-2">
-                  {suggestions.map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      onClick={() => void sendMessage(suggestion)}
-                      disabled={isSending}
-                      className="rounded-full border border-border/80 bg-background/80 px-3.5 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-foreground disabled:opacity-50 sm:text-sm"
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="mx-auto flex max-w-3xl flex-col gap-5">
-                {messages.map((message, index) => (
-                  <div
-                    key={`${message.role}-${index}`}
-                    className={`flex items-start gap-3 ${message.role === "user" ? "flex-row-reverse" : ""}`}
-                  >
-                    <div
-                      className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl ${
-                        message.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-primary/5 text-primary"
-                      }`}
-                    >
-                      {message.role === "user" ? (
-                        <User className="size-4" aria-hidden="true" />
-                      ) : (
-                        <Bot className="size-4" aria-hidden="true" />
-                      )}
-                    </div>
-                    <div
-                      className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[78%] ${
-                        message.role === "user"
-                          ? "rounded-tr-md bg-primary text-primary-foreground"
-                          : "rounded-tl-md bg-muted/70 text-foreground"
-                      }`}
-                    >
-                      {message.content}
-                    </div>
-                  </div>
-                ))}
-
-                {isSending && (
-                  <div className="flex items-start gap-3" role="status" aria-label="The assistant is replying">
-                    <div className="mt-0.5 flex size-8 items-center justify-center rounded-xl bg-primary/5 text-primary">
-                      <Bot className="size-4" aria-hidden="true" />
-                    </div>
-                    <div className="flex items-center gap-2 rounded-2xl rounded-tl-md bg-muted/70 px-4 py-3 text-sm text-muted-foreground">
-                      <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                      Thinking…
-                    </div>
-                  </div>
-                )}
-                <div ref={bottomRef} />
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-border/70 bg-background/55 p-3 sm:p-5">
-            {error && (
-              <p role="alert" className="mx-auto mb-3 max-w-3xl rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
-              <div className="flex items-end gap-2 rounded-2xl border border-border bg-card p-1.5 shadow-sm transition-shadow focus-within:border-primary/30 focus-within:ring-3 focus-within:ring-primary/5 sm:p-2">
-                <Textarea
-                  value={draft}
-                  maxLength={2000}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Message Shanks Bot…"
-                  aria-label="Your message"
-                  rows={1}
-                  disabled={isSending}
-                  className="min-h-11 max-h-32 resize-none border-0 bg-transparent px-3 py-3 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
-                />
-                <Button
-                  type="submit"
-                  disabled={!draft.trim() || isSending}
-                  aria-label="Send message"
-                  className="mb-0.5 size-10 shrink-0 rounded-xl p-0"
-                >
-                  {isSending ? (
-                    <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Send className="size-4" aria-hidden="true" />
-                  )}
-                </Button>
-              </div>
-              <p className="mt-2 text-center text-[11px] text-muted-foreground sm:text-xs">
-                Enter to send · Shift + Enter for a new line · Chat history is temporary
-              </p>
-            </form>
-          </div>
-        </section>
-        <footer className="py-4 text-center text-xs text-muted-foreground">
-          Created by{" "}
-          <a
-            href="https://www.linkedin.com/in/shashank-ahire-a5841b20b"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-foreground underline-offset-4 hover:underline"
-          >
-            Shashank Ahire
-          </a>
-          {" "}· Cloud Platform Engineer
-        </footer>
-      </main>
-    </div>
+    <article>
+      <Orb />
+      <div>
+        <Suspense fallback={item.content}>
+          <Answer content={item.content} />
+        </Suspense>
+        {item.stopped && <small>Stopped</small>}
+      </div>
+    </article>
   )
 }
 
-export default App
+const suggestions = [
+  {
+    icon: FilePlus2,
+    title: "Create a file",
+    text: "Create a README.md for a new project. Ask me about the project first.",
+  },
+  {
+    icon: CodeXml,
+    title: "Explore code",
+    text: "Explore this workspace and explain how the code is organized.",
+  },
+  {
+    icon: Terminal,
+    title: "Run a command",
+    text: "Show me the current working directory using the terminal.",
+  },
+]
+export default function App() {
+  const [dark, theme] = useState(localStorage.theme !== "light")
+  const [side, toggle] = useState(innerWidth > 760)
+  const [panel, show] = useState<Panel>(null)
+  const [info, health] = useState<Health>()
+  const [chats, list] = useState<Summary[]>([])
+  const [chat, select] = useState<Chat>()
+  const [index, choose] = useState(0)
+  const [query, search] = useState("")
+  const [draft, write] = useState("")
+  const [prefs, remember] = useState("")
+  const [editing, edit] = useState("")
+  const [loading, busy] = useState(false)
+  const [partial, stream] = useState("")
+  const [notice, alertUser] = useState("")
+  const [file, view] = useState<{
+    path: string
+    entries?: string[]
+    text?: string
+  }>({ path: "." })
+  const [running, setRunning] = useState("")
+  const [stopping, setStopping] = useState(false)
+  async function stop() {
+    setStopping(true)
+    try {
+      await api("chats/" + running + "/stop", "POST")
+    } catch (e) {
+      fail(e as Error)
+      setStopping(false)
+    }
+  }
+  const end = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const pending = chat?.pending
+  const bot = info?.bot_name || "Mini"
+  const root = info?.workspaces[index] || "workspace"
+  const fail = (error: Error) => alertUser(error.message)
+  function active(c?: Chat) {
+    select(c)
+    if (c) {
+      localStorage.chat = c.id
+      choose(c.workspace)
+    } else delete localStorage.chat
+  }
+  async function refresh() {
+    const data = await api("chats")
+    list(data.chats)
+    remember(data.preferences)
+  }
+
+  useEffect(() => {
+    function ping() {
+      api("health")
+        .then(health)
+        .catch(() => health(undefined))
+    }
+    ping()
+    const id = setInterval(ping, 30000)
+    let canceled = false
+    api("chats")
+      .then(async (data) => {
+        if (canceled) return
+        list(data.chats)
+        remember(data.preferences)
+        const key = localStorage.chat
+        if (data.chats.some((c: Summary) => c.id === key)) {
+          const saved = await api("chats/" + key)
+          if (!canceled && key === localStorage.chat) active(saved)
+        }
+      })
+      .catch(fail)
+    return () => {
+      canceled = true
+      clearInterval(id)
+    }
+  }, [])
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" })
+  }, [chat, partial, loading])
+  function reset() {
+    active()
+    alertUser("")
+    write("")
+    stream("")
+    show(null)
+    if (innerWidth <= 760) toggle(false)
+    input.current?.focus()
+  }
+  async function browse(path = ".") {
+    view({
+      ...(await api(
+        "files?index=" + index + "&path=" + encodeURIComponent(path)
+      )),
+      path,
+    })
+    show("files")
+  }
+  async function send(approve?: boolean) {
+    if (loading || (!pending && !draft.trim())) return
+
+    busy(true)
+    alertUser("")
+    stream("")
+    try {
+      const body = {
+        id: chat?.id,
+        workspace: index,
+        text: pending ? "" : draft,
+        decision: pending?.token,
+        approve,
+      }
+      const result = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "X-Mini": "1", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      if (!result.ok || !result.body) {
+        const detail = (await result.json().catch(() => ({}))).detail
+        throw new Error(
+          typeof detail === "string"
+            ? detail
+            : "Could not send. Check the backend and message length."
+        )
+      }
+      write("")
+      const reader = result.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader()
+      let buffer = ""
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const lines = (buffer + value).split("\n")
+        buffer = lines.pop() || ""
+        for (const line of lines) {
+          const data = JSON.parse(line)
+          if (data.chat) {
+            setRunning(data.chat.id)
+            active(data.chat)
+            stream("")
+          }
+          if (data.delta) stream((old) => old + data.delta)
+          if (data.error) stream("")
+          if (data.error || data.warning) alertUser(data.error || data.warning)
+        }
+      }
+    } catch (e) {
+      fail(e as Error)
+    } finally {
+      busy(false)
+      setRunning("")
+      setStopping(false)
+      refresh().catch(fail)
+      input.current?.focus()
+    }
+  }
+  async function manage(c: Summary, remove = false) {
+    if (remove) {
+      if (
+        !confirm(
+          "Delete this conversation and its history? Workspace files will be kept."
+        )
+      )
+        return
+      await api("chats/" + c.id, "DELETE")
+      if (chat?.id === c.id) reset()
+    } else {
+      const text = prompt("Rename chat", c.title)?.trim()
+      if (!text) return
+      const renamed = await api("chats/" + c.id, "PATCH", { text })
+      if (chat?.id === c.id) active(renamed)
+    }
+    await refresh()
+  }
+  return (
+    <div className={"app " + (dark ? "dark" : "light")}>
+      {side && (
+        <>
+          <div className="shade mobile" onClick={() => toggle(false)} />
+          <aside>
+            <div className="brand">
+              <Orb />
+              OpenWeight Cloud
+              <button title="Hide sidebar" onClick={() => toggle(false)}>
+                <PanelLeft />
+              </button>
+            </div>
+            <button className="new" disabled={loading} onClick={reset}>
+              <Plus />
+              New chat
+            </button>
+            <label className="find">
+              <Search />
+              <input
+                placeholder="Search chats"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+            <button onClick={() => browse().catch(fail)}>
+              <FolderOpen />
+              Workspace files
+            </button>
+            <button
+              onClick={() => {
+                edit(prefs)
+                show("memory")
+              }}
+            >
+              <Brain />
+              Memory
+            </button>
+            <h4>Recent chats</h4>
+            <div className="history">
+              {chats.length === 0 && <p>Your chats will appear here</p>}
+              {chats
+                .filter((c) =>
+                  c.title.toLowerCase().includes(query.toLowerCase())
+                )
+                .map((c) => (
+                  <div
+                    className={"row " + (c.id === chat?.id ? "active" : "")}
+                    key={c.id}
+                  >
+                    <button
+                      disabled={loading}
+                      onClick={() =>
+                        api("chats/" + c.id)
+                          .then((data) => {
+                            reset()
+                            active(data)
+                          })
+                          .catch(fail)
+                      }
+                    >
+                      <MessageSquare />
+                      <span>{c.title}</span>
+                    </button>
+                    <button
+                      disabled={loading}
+                      title="Rename"
+                      onClick={() => manage(c).catch(fail)}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      disabled={loading}
+                      title="Delete"
+                      onClick={() => manage(c, true).catch(fail)}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                ))}
+            </div>
+            <footer>
+              <button onClick={() => show("permissions")}>
+                <ShieldCheck />
+                Permissions
+              </button>
+              <button
+                title="Toggle theme"
+                onClick={() => {
+                  localStorage.theme = dark ? "light" : "dark"
+                  theme(!dark)
+                }}
+              >
+                {dark ? <Sun /> : <Moon />}
+              </button>
+            </footer>
+          </aside>
+        </>
+      )}
+      <main>
+        <header>
+          {!side && (
+            <button title="Show sidebar" onClick={() => toggle(true)}>
+              <Menu />
+            </button>
+          )}
+          <div className="model">
+            <Cpu />
+            <span>{info?.model || "Model unavailable"}</span>
+            <i
+              className={info?.ok ? "online" : ""}
+              title={info?.ok ? "Connected" : "Offline"}
+            />
+          </div>
+          <button
+            className="folder"
+            title={root}
+            onClick={() => browse().catch(fail)}
+          >
+            <Folder />
+            <span>{root.split(/[\\/]/).pop()}</span>
+          </button>
+        </header>
+        <div className={"scroll " + (!chat ? "empty" : "")}>
+          {!chat ? (
+            <section className="welcome">
+              <Orb />
+              <h1>
+                Hey, I’m <strong>{bot}</strong>
+              </h1>
+              <p>How can I help you today?</p>
+            </section>
+          ) : (
+            <section className="thread">
+              {chat.messages.map((item, i) => (
+                <Message item={item} key={i} />
+              ))}
+              {partial ? (
+                <Message item={{ role: "assistant", content: partial }} />
+              ) : (
+                loading && (
+                  <div className="thinking">
+                    <Sparkles /> {bot} is working…
+                  </div>
+                )
+              )}
+              {pending && !loading && (
+                <div className="review">
+                  <b>Approve {pending.name.replaceAll("_", " ")}?</b>
+                  <p>
+                    {pending.name === "run_command"
+                      ? "This command runs as the server user and may affect files outside this workspace. Review every part before approving."
+                      : pending.label}
+                  </p>
+                  <small>{root}</small>
+                  <pre>{pending.preview}</pre>
+                  <button onClick={() => send(false)}>Deny</button>
+                  <button className="primary" onClick={() => send(true)}>
+                    Approve once
+                  </button>
+                </div>
+              )}
+              <div ref={end} />
+            </section>
+          )}
+        </div>
+        <section className={"bottom " + (!chat ? "start" : "")}>
+          {notice && (
+            <div className="notice">
+              {notice}
+              <button title="Dismiss" onClick={() => alertUser("")}>
+                <X />
+              </button>
+            </div>
+          )}
+          <div className="composer">
+            <textarea
+              ref={input}
+              value={draft}
+              maxLength={8000}
+              rows={2}
+              placeholder={
+                pending
+                  ? "Review the action above"
+                  : "Ask " + bot + " anything…"
+              }
+              disabled={!!pending || loading}
+              onChange={(e) => write(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+            />
+            <div className="bar">
+              <button
+                className="workspace"
+                title={"Open workspace files - " + root}
+                onClick={() => browse().catch(fail)}
+              >
+                <FolderOpen />
+                <span>{root.split(/[\\/]/).pop()}</span>
+              </button>
+              {!chat && (info?.workspaces.length ?? 0) > 1 && (
+                <label title="Change workspace">
+                  <select
+                    aria-label="Change workspace"
+                    disabled={loading}
+                    value={index}
+                    onChange={(e) => choose(+e.target.value)}
+                  >
+                    {info?.workspaces.map((p, i) => (
+                      <option value={i} key={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown />
+                </label>
+              )}
+              <button
+                title="Tool permissions"
+                onClick={() => show("permissions")}
+              >
+                <ShieldCheck />
+                Ask first
+              </button>
+              {loading ? (
+                <button
+                  className="send"
+                  title="Stop"
+                  disabled={!running || stopping}
+                  onClick={stop}
+                >
+                  <Square />
+                </button>
+              ) : (
+                <button
+                  className="send"
+                  title="Send"
+                  disabled={!!pending || !draft.trim()}
+                  onClick={() => send()}
+                >
+                  <ArrowUp />
+                </button>
+              )}
+            </div>
+          </div>
+          {!chat ? (
+            <div className="ideas">
+              {suggestions.map(({ icon: Icon, title, text }) => (
+                <button
+                  key={title}
+                  onClick={() => {
+                    write(text)
+                    input.current?.focus()
+                  }}
+                >
+                  <Icon />
+                  {title}
+                  <ArrowUpLeft />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <small>
+              {bot} can make mistakes. Review changes before approving.
+            </small>
+          )}
+        </section>
+      </main>
+      {panel && (
+        <div className="shade" onClick={() => show(null)}>
+          <section
+            role="dialog"
+            className="panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button className="close" title="Close" onClick={() => show(null)}>
+              <X />
+            </button>
+            {panel === "memory" ? (
+              <>
+                <h2>Memory</h2>
+                <p>
+                  What should {bot} remember across chats? These preferences are
+                  saved on this server and included in every conversation.
+                </p>
+                <textarea
+                  rows={7}
+                  maxLength={1500}
+                  value={editing}
+                  onChange={(e) => edit(e.target.value)}
+                  placeholder="I prefer Python and concise explanations…"
+                />
+                <button
+                  className="primary"
+                  disabled={loading}
+                  onClick={() =>
+                    api("preferences", "PUT", { text: editing })
+                      .then(() => {
+                        remember(editing)
+                        show(null)
+                      })
+                      .catch(fail)
+                  }
+                >
+                  Save preferences
+                </button>
+              </>
+            ) : panel === "permissions" ? (
+              <>
+                <h2>Tool permissions</h2>
+                <p>
+                  Mini can list, search, read and create files in the selected
+                  workspace.
+                </p>
+                <p>
+                  Edits, moves, deletions and each terminal command need your
+                  approval. Shell commands can access anything available to the
+                  server account.
+                </p>
+                <p>Choose a configured workspace when starting a new chat.</p>
+                <pre>{root}</pre>
+              </>
+            ) : (
+              <>
+                <h2>Workspace files</h2>
+                <small>{root}</small>
+                <p>{file.path}</p>
+                <button onClick={() => browse(file.path).catch(fail)}>
+                  Refresh
+                </button>
+                {file.path !== "." && (
+                  <button
+                    onClick={() =>
+                      browse(
+                        file.path.split("/").slice(0, -1).join("/") || "."
+                      ).catch(fail)
+                    }
+                  >
+                    ↑ Parent folder
+                  </button>
+                )}
+                {file.entries?.map((entry) => (
+                  <button
+                    key={entry}
+                    onClick={() =>
+                      browse(
+                        (file.path === "." ? "" : file.path + "/") +
+                          entry.replace(/\/$/, "")
+                      ).catch((e) => {
+                        show(null)
+                        fail(e)
+                      })
+                    }
+                  >
+                    {entry.endsWith("/") ? <Folder /> : <File />}
+                    {entry}
+                  </button>
+                ))}
+                {file.entries?.length === 0 && <p>No files here yet.</p>}
+                {file.text !== undefined && <pre>{file.text}</pre>}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  )
+}

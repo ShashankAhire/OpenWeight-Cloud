@@ -1,118 +1,108 @@
-# Shanks Bot
+<img src="frontend/public/openweight-cloud.svg" width="100" alt="OpenWeight Cloud logo">
 
-Shanks Bot is a small, general-purpose chat app created by **Shashank Ahire, Cloud Platform Engineer**. It provides a familiar chat interface for trying a language model hosted on your own server. The app uses React + Vite, FastAPI, Ollama, and the official OpenAI Python SDK.
+# OpenWeight Cloud
+
+Mini is a single-user assistant for an Ollama model you choose. It runs on your EC2 instance or on your own machine. The React UI streams replies, shows tool results and file previews, and lets you resume conversations.
 
 Created by [Shashank Ahire](https://www.linkedin.com/in/shashank-ahire-a5841b20b) · Cloud Platform Engineer
 
-## Deploy to AWS EC2 with one command
+## Deploy to AWS EC2
 
-The deploy script builds the frontend on your computer, launches an Amazon Linux 2023 EC2 instance, installs the selected Ollama model and backend, and configures Apache to serve the app. It does not install Node.js on EC2.
+Install Python 3.9+, Node.js 22.12+ with npm, Git and OpenSSH (`ssh` and `scp`). From the cloned repository, install the deployment dependencies once.
 
-### 1. Install local tools
-
-Install **Python 3.9+**, **Node.js 22+**, **npm**, and the system **OpenSSH client** (`ssh` and `scp`). Install the AWS CLI if you want to configure credentials with `aws configure`.
-
-Clone the repository and open a terminal in its folder:
-
-```bash
-git clone https://github.com/YOUR_GITHUB_NAME/shanks-bot.git
-cd shanks-bot
+```sh
 python -m pip install -r deploy/requirements.txt
 ```
 
-### 2. Configure AWS credentials locally
+Configure AWS credentials and a region using your AWS profile or environment. The deployer uses STS to verify identity, SSM or EC2 to find an Amazon Linux 2023 image, and EC2 to manage the instance, networking, tags and key pair. Use a region with a default VPC and a public subnet. If SSM denies access to the public image parameter, the script reports the AWS error code and uses EC2 DescribeImages. A successful fallback needs no IAM changes. Keep AWS credentials out of the repository.
 
-Use the AWS CLI credential chain. For example, run `aws configure` and enter your access key, secret key, and default region when prompted. Alternatively, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` in your terminal environment.
+Choose an Ollama model that supports tool calling. Deploy and connect in one command.
 
-**Never paste AWS credentials into this repository, `deploy/config.json`, or a command committed to shell history.** The script uses your local AWS credential chain and does not copy AWS keys to EC2.
-
-The AWS managed **AmazonEC2FullAccess** policy works without an additional SSM permission. The script first looks up the Amazon Linux AMI through SSM, then falls back to EC2 `DescribeImages` if SSM access is denied. For a custom least-privilege policy, allow the required EC2 actions and either SSM `GetParameter` or EC2 `DescribeImages`, plus the other AWS operations used by deployment.
-
-### 3. Deploy
-
-From the repository root, run:
-
-```bash
-python deploy.py --model qwen2.5:0.5b --name my-chatbot
+```sh
+python deploy.py --model qwen2.5:3b --instance-type t3.large
 ```
 
-The default instance is a `t3.medium`; the script uses the latest Amazon Linux 2023 x86_64 AMI and a 20 GB `gp3` root volume. It prints the chat URL and SSH command when setup is complete. The first deployment can take several minutes while AWS starts the instance and Ollama downloads the model.
+Open [OpenWeight Cloud](http://127.0.0.1:8787) when the terminal reports that the tunnel is running. Keep the terminal open. The app, model, files and shell run on EC2. The SSH tunnel only forwards the browser connection.
 
-You can also copy `deploy/config.example.json` to `deploy/config.json` and edit the model, instance name/type, region, bot name, prompt, or SSH CIDR. `deploy/config.json` is gitignored. CLI flags override values in the config file:
+- The script builds the UI locally, provisions the instance, installs Ollama, pulls your model, upgrades pip in the backend virtual environment and configures Apache and FastAPI. It waits up to five minutes for the API to report the selected model as available. The summary shows elapsed deployment time before SSH forwarding starts. You do not need Ollama on your laptop for EC2 deployment.
+- The defaults are `qwen2.5:0.5b`, `t3.medium` and a 20 GB gp3 root volume. Size the instance and disk for the model. Small models may struggle with tool calls. The health check verifies model availability, not inference quality or memory fit.
+- The security group allows SSH only. The default SSH source is `0.0.0.0/0`. Supply `--ssh-cidr YOUR_PUBLIC_IPV4/32` to restrict access. Keep your private key and `.deploy/state.json` safe.
+- Copy `deploy/config.example.json` to `deploy/config.json` for personal defaults. CLI flags take precedence. Use `python deploy.py --help` for options.
+- Ctrl+C closes the tunnel. **The EC2 instance continues running and incurring charges.** Reconnect with `python deploy.py --connect`.
+- Back up wanted data before running `python deploy.py --destroy`. Confirming termination deletes the instance and root disk including Mini's chats and files. The script tracks one deployment per checkout.
 
-```bash
-python deploy.py --model qwen2.5:0.5b --name my-chatbot --instance-type t3.medium --region us-east-1
-```
+## Run locally with Ollama
 
-To limit SSH access, set `ssh_cidr` in the config file or use `--ssh-cidr YOUR_PUBLIC_IP/32` (for example `198.51.100.8/32`).
+Install [Ollama](https://ollama.com/download), start it and pull the model. Use the same tag for `MODEL_NAME` and `ollama pull`.
 
-### 4. Remove AWS resources when finished
-
-The saved deployment state lets the script remove the instance, security group, and key pair it created:
-
-```bash
-python deploy.py --destroy
-```
-
-Review the resources and type `yes` to confirm. To skip the prompt:
-
-```bash
-python deploy.py --destroy --yes
-```
-
-## Security and cost notes
-
-For easy class/demo access, the default security group opens **SSH (22) to `0.0.0.0/0`** and **HTTP (80) to `0.0.0.0/0`**. Restrict SSH with `--ssh-cidr` whenever possible. The demo uses HTTP and has no login, so do not use it for private conversations or expose it broadly. The EC2 instance and storage incur AWS charges while they exist; run `python deploy.py --destroy` when finished. AWS credentials remain on your computer.
-
-## Run locally
-
-Install [Ollama](https://ollama.com/download) and download a model:
-
-```bash
-ollama pull qwen2.5:0.5b
-```
-
-In one terminal, create a virtual environment from the repository root and start FastAPI:
-
-Windows PowerShell:
+### Windows PowerShell
 
 ```powershell
+ollama pull qwen2.5:3b
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r backend\requirements.txt
-uvicorn main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+$env:MODEL_NAME = "qwen2.5:3b"
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-Linux or macOS:
+### Linux or macOS
 
-```bash
+```sh
+ollama pull qwen2.5:3b
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r backend/requirements.txt
-uvicorn main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+python -m pip install -r backend/requirements.txt
+MODEL_NAME=qwen2.5:3b python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, run the Vite frontend (Node.js 22+):
+Start the UI in a second terminal from the repository root.
 
-```bash
+```sh
 cd frontend
 npm ci --include=optional
 npm run dev
 ```
 
-Open the local URL shown by Vite. The development server forwards `/api` requests to FastAPI. The browser keeps chat history only for the current page; refreshing or starting a new chat clears it.
+Open the local URL printed by Vite. The API uses `http://127.0.0.1:11434/v1` by default. For an isolated compatibility test with LM Studio, temporarily set `OLLAMA_BASE_URL=http://127.0.0.1:1234/v1` and `MODEL_NAME` to the loaded model ID in the backend process. No provider changes are needed for ordinary Ollama use.
 
-## Troubleshooting
+## Using Mini
 
-- If deployment reports missing AWS credentials, run `aws configure` or set the standard AWS environment variables in the same terminal.
-- If Apache returns `503` while `curl http://127.0.0.1:8000/api/health` works and SELinux is `Enforcing`, allow Apache to connect to the backend with `sudo setsebool -P httpd_can_network_connect 1`.
-- Building `frontend/` requires Node.js 22 or newer; Vite 8 does not run on Node.js 18.
-- If SSH cannot read the generated key on Windows, the script uses `icacls` to disable inheritance and grant the current user read access. The key and deployment state are stored under the gitignored `.deploy/` folder.
+Start a chat, select a workspace in the composer and try “Create notes.md with a short project checklist.” Click the folder name beside **Ask first** or open **Workspace files** to read the result. Ask Mini to edit the checklist to see a diff.
 
-## Tests
+| Operation | Behavior |
+| --- | --- |
+| List, search by filename, read, create files and directories | Automatic within the selected folder. Creation refuses to overwrite an existing file. |
+| Edit, move or delete a file | Review the proposed change and approve once or deny. Mini checks the file again before applying it. |
+| Run a terminal command | Review the exact command each time. Commands start in the workspace using cmd.exe on Windows or /bin/sh on Linux. |
 
-Backend tests (run from `backend/`):
+**A terminal command can reach beyond the workspace.** Only approve commands you understand, including any code they run. Commands have the permissions of the backend account, may access the network and may have lasting effects. The shell timeout is 30 seconds. Stopping generation keeps the partial reply in your chat. It does not undo completed operations or reliably stop a command already running. File tools handle UTF-8 text up to 100 KB. Tool responses sent to the model are truncated.
 
-```bash
-python -m unittest discover -s tests -v
+### Workspaces and memory
+
+The default local directories are `workspace/` and `data/`. On EC2 they are `/var/lib/mini/workspace` and `/var/lib/mini/data`. To enable additional folders, set `MINI_WORKSPACES` before starting the server. Use absolute paths separated by semicolons on Windows or colons on Unix. The first folder is the default. For example in PowerShell:
+
+```powershell
+$env:MINI_WORKSPACES = "$PWD\workspace;D:\Projects\MyApp"
 ```
+
+Choose folders you trust, without secrets or startup scripts. Keep memory outside these folders. Additional folders must already exist. Each chat stays bound to its original folder and index. On EC2 add folders under `/var/lib/mini` owned by the `mini` service account, set `MINI_WORKSPACES` in `/opt/chatbot/backend/.env` and restart `chatbot-api`.
+
+Chats and tool results are stored in local JSON files. Use **Memory** to save or clear preferences included in every chat. Only recent conversation context is passed to the model. Search matches chat titles. `MINI_DATA` overrides the storage directory. These files contain plaintext and may include file contents and command output.
+
+Use one FastAPI worker and a private machine. Anyone who can reach the app can read its data and approve operations. There is no multi-user authentication. Keep the app on loopback and avoid public proxies. EC2 uses a dedicated service user with restricted write access.
+
+## Checks
+
+From the repository root with the Python environment activated and frontend dependencies installed:
+
+```sh
+python -m pip install -r deploy/requirements.txt -r backend/requirements.txt
+cd backend
+python -m unittest discover -s tests -v
+cd ../frontend
+npm audit
+npm run lint
+npm run build
+```
+
+Tests use temporary folders, simulated model events and mocked deployment commands. They do not provision AWS resources.

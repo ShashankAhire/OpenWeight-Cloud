@@ -1,4 +1,4 @@
-"""Build and deploy Shanks Bot to a small Amazon Linux EC2 instance."""
+"""Build and deploy OpenWeight Cloud to a small Amazon Linux EC2 instance."""
 
 import argparse
 import base64
@@ -22,28 +22,24 @@ STATE_PATH = DEPLOY_DIR / "state.json"
 CONFIG_PATH = ROOT / "deploy" / "config.json"
 AMI_PARAMETER = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 DEFAULT_SYSTEM_PROMPT = (
-    "You are {bot_name}, an AI assistant created by Shashank Ahire, a Cloud Platform Engineer. "
-    "You provide a friendly, general-purpose chat interface for testing a language model "
-    "hosted on Shashank's own server. Respond naturally and clearly to the user's requests. "
-    "You are an AI, not Shashank; do not claim to be him. If asked who created you, "
-    "say that Shashank Ahire created you. Be honest when you are unsure."
+    "You are {bot_name}, the AI assistant in OpenWeight Cloud, created by Shashank Ahire."
 )
 
 
 def parse_args() -> argparse.Namespace:
     # Leave defaults unset so command-line values can override the local config.
-    parser = argparse.ArgumentParser(description="Deploy or destroy Shanks Bot on AWS EC2.")
+    parser = argparse.ArgumentParser(description="Deploy or destroy OpenWeight Cloud on AWS EC2.")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="Local JSON config file.")
     parser.add_argument("--model", help="Ollama model name (default: qwen2.5:0.5b).")
-    parser.add_argument("--name", help="EC2 Name tag (default: shanks-bot).")
     parser.add_argument("--instance-type", help="EC2 instance type (default: t3.medium).")
     parser.add_argument("--region", help="AWS region (otherwise use config/AWS defaults).")
-    parser.add_argument("--bot-name", help="Name shown by the chat UI (default: Shanks Bot).")
+    parser.add_argument("--bot-name", help="Assistant name (default: Mini).")
     parser.add_argument("--system-prompt", help="Override the assistant's system prompt.")
     parser.add_argument(
         "--ssh-cidr",
         help="IPv4 range allowed to SSH (default: 0.0.0.0/0; use your IP/32 for safety).",
     )
+    parser.add_argument("--connect", action="store_true", help="Reopen the private browser tunnel.")
     parser.add_argument("--destroy", action="store_true", help="Terminate and remove saved AWS resources.")
     parser.add_argument("--yes", action="store_true", help="Skip the destroy confirmation prompt.")
     return parser.parse_args()
@@ -97,10 +93,10 @@ def choose(value: Any, config: Dict[str, Any], key: str, default: Any) -> Any:
 
 def resolve_options(args: argparse.Namespace) -> Dict[str, Any]:
     config = read_config(args.config)
-    bot_name = choose(args.bot_name, config, "bot_name", "Shanks Bot")
+    bot_name = choose(args.bot_name, config, "bot_name", "Mini")
     options = {
         "model": choose(args.model, config, "model", "qwen2.5:0.5b"),
-        "name": choose(args.name, config, "name", "shanks-bot"),
+        "name": "OpenWeight Cloud",
         "instance_type": choose(args.instance_type, config, "instance_type", "t3.medium"),
         "region": choose(args.region, config, "region", None),
         "bot_name": bot_name,
@@ -120,10 +116,10 @@ def validate_options(options: Dict[str, Any]) -> None:
             raise ValueError("{} must be a non-empty string.".format(key.replace("_", " ").title()))
         if "\n" in options[key] or "\r" in options[key]:
             raise ValueError("{} cannot contain newlines.".format(key.replace("_", " ").title()))
-    if len(options["name"]) > 128:
-        raise ValueError("The EC2 name must be 128 characters or fewer.")
     if len(options["bot_name"]) > 100 or len(options["system_prompt"]) > 8000:
         raise ValueError("Bot name or system prompt is too long.")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*", options["model"]):
+        raise ValueError("Provide an Ollama model name, optionally with a tag.")
     network = ipaddress.ip_network(options["ssh_cidr"], strict=False)
     if network.version != 4:
         raise ValueError("--ssh-cidr must be an IPv4 CIDR, such as 198.51.100.8/32.")
@@ -250,17 +246,17 @@ def create_key_pair(ec2: Any, name: str, state: Dict[str, Any]) -> Path:
 def create_security_group(
     ec2: Any, vpc_id: str, ssh_cidr: str, state: Dict[str, Any]
 ) -> str:
-    # Keep the demo ports explicit; restrict SSH with --ssh-cidr when possible.
-    group_name = "shanks-bot-{}".format(uuid.uuid4().hex[:8])
+    # Only expose SSH; restrict SSH with --ssh-cidr when possible.
+    group_name = "openweight-cloud-{}".format(uuid.uuid4().hex[:8])
     response = ec2.create_security_group(
         GroupName=group_name,
-        Description="Shanks Bot HTTP demo and SSH access",
+        Description="OpenWeight Cloud private SSH access",
         VpcId=vpc_id,
     )
     group_id = response["GroupId"]
     state["security_group_id"] = group_id
     save_state(state)
-    ec2.create_tags(Resources=[group_id], Tags=[{"Key": "Project", "Value": "Shanks Bot"}])
+    ec2.create_tags(Resources=[group_id], Tags=[{"Key": "Project", "Value": "OpenWeight Cloud"}])
     ec2.authorize_security_group_ingress(
         GroupId=group_id,
         IpPermissions=[
@@ -269,12 +265,6 @@ def create_security_group(
                 "FromPort": 22,
                 "ToPort": 22,
                 "IpRanges": [{"CidrIp": ssh_cidr, "Description": "SSH administration"}],
-            },
-            {
-                "IpProtocol": "tcp",
-                "FromPort": 80,
-                "ToPort": 80,
-                "IpRanges": [{"CidrIp": "0.0.0.0/0", "Description": "HTTP chatbot demo"}],
             },
         ],
     )
@@ -287,8 +277,16 @@ def find_ami(ssm: Any, ec2: Any) -> str:
 
     try:
         return ssm.get_parameter(Name=AMI_PARAMETER)["Parameter"]["Value"]
-    except ClientError:
-        print("SSM AMI lookup failed; falling back to EC2 DescribeImages...", flush=True)
+    except ClientError as error:
+        details = error.response.get("Error", {})
+        code = details.get("Code", "Unknown")
+        message = {
+            "AccessDenied": "The deployment identity cannot call ssm:GetParameter.",
+            "AccessDeniedException": "The deployment identity cannot call ssm:GetParameter.",
+            "ParameterNotFound": "The public AMI parameter was not found in this region.",
+        }.get(code, "SSM could not resolve the public AMI parameter.")
+        print(f"SSM GetParameter failed for {AMI_PARAMETER} ({code}). {message}", flush=True)
+        print("Looking up the latest Amazon Linux 2023 AMI using EC2 DescribeImages.", flush=True)
 
     # Read every matching page before comparing image creation dates.
     pages = ec2.get_paginator("describe_images").paginate(
@@ -308,6 +306,7 @@ def find_ami(ssm: Any, ec2: Any) -> str:
     if not images:
         raise RuntimeError("No available non-minimal Amazon Linux 2023 x86_64 AMI was found.")
     latest_image = max(images, key=lambda image: image["CreationDate"])
+    print("EC2 fallback selected {}.".format(latest_image["ImageId"]), flush=True)
     return latest_image["ImageId"]
 
 
@@ -339,7 +338,7 @@ def launch_instance(ec2: Any, image_id: str, instance_type: str, key_name: str,
                 "ResourceType": "instance",
                 "Tags": [
                     {"Key": "Name", "Value": instance_name},
-                    {"Key": "Project", "Value": "Shanks Bot"},
+                    {"Key": "Project", "Value": "OpenWeight Cloud"},
                 ],
             },
             {
@@ -423,21 +422,21 @@ def upload_app_files(public_ip: str, key_path: Path) -> None:
     # Transfer built assets and source; Node.js is not needed on the EC2 instance.
     scp = [
         "scp", "-i", str(key_path), "-o", "StrictHostKeyChecking=accept-new", "-r",
-        "frontend/dist", "backend", "deploy",
+        "dist", "backend", "deploy",
         "{}:~/chatbot-upload/".format(host),
     ]
-    run_command(scp, cwd=ROOT)
-
-
-def health_check_command(model_name: str) -> str:
-    # Check both the API status and the selected model name from the JSON response.
-    expected_model = shlex.quote(model_name)
-    return (
-        "curl --fail --silent http://127.0.0.1/api/health | "
-        "python3 -c 'import json,sys; d=json.load(sys.stdin); "
-        "print(json.dumps(d)); sys.exit(0 if d.get(\"ok\") is True "
-        "and d.get(\"model\") == sys.argv[1] else 1)' {}"
-    ).format(expected_model)
+    # Stage only runtime files, never upload local configs, caches or user data.
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        stage = Path(folder)
+        for directory in ("backend", "deploy"):
+            (stage / directory).mkdir()
+        for file in [*ROOT.glob("backend/*.py"), ROOT / "backend/requirements.txt",
+                     ROOT / "deploy/check_health.py", ROOT / "deploy/chatbot-api.service",
+                     ROOT / "deploy/httpd-chatbot.conf"]:
+            shutil.copyfile(file, stage / file.relative_to(ROOT))
+        shutil.copytree(ROOT / "frontend/dist", stage / "dist")
+        run_command(scp, cwd=stage)
 
 
 def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> None:
@@ -445,7 +444,6 @@ def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> No
     ssh = ssh_base(key_path)
     env_base64 = base64.b64encode(make_env_file(options).encode("utf-8")).decode("ascii")
     model = shlex.quote(options["model"])
-    health_check = health_check_command(options["model"])
     setup_script = "\n".join(
         [
             "set -e",
@@ -460,39 +458,37 @@ def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> No
             )),
             "ollama pull {}".format(model),
             "echo '[EC2 4/5] Setting up Python virtual environment and FastAPI dependencies...'",
-            "sudo install -d -o ec2-user -g ec2-user /opt/chatbot/backend /var/www/chatbot",
+            "id mini >/dev/null 2>&1 || sudo useradd --system --home-dir /var/lib/mini --shell /sbin/nologin mini",
+            "sudo install -d /opt/chatbot/backend /var/www/chatbot",
+            "sudo install -d -m 700 -o mini -g mini /var/lib/mini",
             "sudo cp -r ~/chatbot-upload/backend/. /opt/chatbot/backend/",
             "sudo python3 -m venv /opt/chatbot/backend/.venv",
-            "sudo /opt/chatbot/backend/.venv/bin/pip install -r /opt/chatbot/backend/requirements.txt",
+            "sudo /opt/chatbot/backend/.venv/bin/python -m pip install --upgrade pip",
+            "sudo /opt/chatbot/backend/.venv/bin/python -m pip install -r /opt/chatbot/backend/requirements.txt",
             "echo {} | base64 -d | sudo tee /opt/chatbot/backend/.env >/dev/null".format(env_base64),
-            "sudo chown root:ec2-user /opt/chatbot/backend/.env",
+            "sudo chown root:root /opt/chatbot/backend/.env",
             "sudo chmod 640 /opt/chatbot/backend/.env",
-            "echo '[EC2 5/5] Configuring Apache httpd, systemd service, and checking /api/health...'",
+            "echo '[EC2 5/5] Configuring Apache httpd and starting the API service...'",
             "sudo cp -r ~/chatbot-upload/dist/. /var/www/chatbot/",
             "sudo chmod -R a+rX /var/www/chatbot",
             "sudo cp ~/chatbot-upload/deploy/chatbot-api.service /etc/systemd/system/",
             "sudo cp ~/chatbot-upload/deploy/httpd-chatbot.conf /etc/httpd/conf.d/chatbot.conf",
             "sudo sed -i 's/\\r$//' /etc/systemd/system/chatbot-api.service /etc/httpd/conf.d/chatbot.conf",
             'if [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ]; then sudo setsebool -P httpd_can_network_connect 1; fi',
+            "sudo sed -i 's/^Listen 80$/Listen 127.0.0.1:80/' /etc/httpd/conf/httpd.conf",
             "sudo httpd -t",
             "sudo systemctl daemon-reload",
             "sudo systemctl enable --now chatbot-api httpd",
-            "verified=0",
-            "for attempt in $(seq 1 60); do",
-            "  if {}; then verified=1; break; fi".format(health_check),
-            "  sleep 5",
-            "done",
-            "test \"$verified\" -eq 1",
         ]
     )
     run_command(ssh + [host, setup_script], label="Running the EC2 setup steps above...")
 
 
 def verify_deployment(public_ip: str, key_path: Path, model_name: str) -> None:
-    # Repeat the health check as a final, separately numbered deployment step.
+    command = "python3 ~/chatbot-upload/deploy/check_health.py " + shlex.quote(model_name)
     run_command(
-        ssh_base(key_path) + [remote_host(public_ip), health_check_command(model_name)],
-        label="Checking the live /api/health response...",
+        ssh_base(key_path) + [remote_host(public_ip), command],
+        label="Waiting up to 5 minutes for /api/health and the selected model...",
     )
 
 
@@ -505,6 +501,7 @@ def build_frontend() -> None:
 
 
 def deploy(options: Dict[str, Any]) -> None:
+    started = time.monotonic()
     print_deployment_checklist()
     # Import boto3 only for deploy/destroy so --help works without extra packages.
     try:
@@ -575,10 +572,32 @@ def deploy(options: Dict[str, Any]) -> None:
     step(7, 7, "Verifying /api/health")
     verify_deployment(public_ip, key_path, options["model"])
 
-    print("\nShanks Bot is ready: http://{}/".format(public_ip), flush=True)
-    print("SSH: ssh -i {} ec2-user@{}".format(key_path, public_ip))
-    print("Deployment state: {}".format(STATE_PATH))
-    print("When finished, run: python deploy.py --destroy")
+    elapsed = round(time.monotonic() - started)
+    minutes, seconds = divmod(elapsed, 60)
+    print(
+        f"\nOpenWeight Cloud deployed in {minutes}m {seconds:02d}s\n"
+        f"  Region     {region}\n"
+        f"  Instance   {instance_id} ({options['instance_type']})\n"
+        f"  Model      {options['model']}\n"
+        "  Health     Passed",
+        flush=True,
+    )
+    connect(state)
+
+
+def connect(state: Dict[str, Any]) -> None:
+    host = remote_host(state["public_ip"])
+    command = ssh_base(Path(state["key_path"])) + [
+        "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
+        "-L", "127.0.0.1:8787:127.0.0.1:80", host,
+    ]
+    print("Open OpenWeight Cloud at http://127.0.0.1:8787 while this tunnel runs.", flush=True)
+    print("Ctrl+C disconnects only. Reconnect with python deploy.py --connect")
+    print("To terminate EC2 and delete its data, run python deploy.py --destroy")
+    try:
+        run_command(command)
+    except KeyboardInterrupt:
+        print("Disconnected. EC2 is still running.")
 
 
 def resource_is_gone(error: Exception, missing_code: str) -> bool:
@@ -623,7 +642,7 @@ def destroy(args: argparse.Namespace) -> None:
         raise RuntimeError("Install AWS automation packages with: pip install -r deploy/requirements.txt") from error
 
     state = load_state()
-    print("This will remove the saved Shanks Bot deployment:", flush=True)
+    print("This will remove the saved OpenWeight Cloud deployment:", flush=True)
     print("  Instance: {}".format(state.get("instance_id") or "none"))
     print("  Security group: {}".format(state.get("security_group_id") or "none"))
     print("  Region: {}".format(state["region"]), flush=True)
@@ -710,12 +729,14 @@ def main() -> int:
     try:
         if args.destroy:
             destroy(args)
+        elif args.connect:
+            connect(load_state())
         else:
             deploy(resolve_options(args))
     except Exception as error:
         print("Error: {}".format(error), file=sys.stderr)
         if STATE_PATH.exists():
-            print("Partial deployment state remains at {}. Run python deploy.py --destroy after fixing the issue.".format(STATE_PATH), file=sys.stderr)
+            print("Deployment state is saved at {}. Use --connect to reconnect or --destroy to terminate.".format(STATE_PATH), file=sys.stderr)
         return 1
     return 0
 
