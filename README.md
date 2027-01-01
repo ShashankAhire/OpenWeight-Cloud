@@ -14,7 +14,7 @@ Install Python 3.9+, Node.js 22.12+ with npm, Git and OpenSSH (`ssh` and `scp`).
 python -m pip install -r deploy/requirements.txt
 ```
 
-Configure AWS credentials and a region using your AWS profile or environment. The deployer uses STS to verify identity, SSM or EC2 to find an Amazon Linux 2023 image, and EC2 to manage the instance, networking, tags and key pair. Use a region with a default VPC and a public subnet. Keep AWS credentials out of the repository.
+Configure AWS credentials and a region using your AWS profile or environment. The deployer uses STS to verify identity, SSM or EC2 to find an Amazon Linux 2023 image, and EC2 to manage the instance, networking, tags and key pair. Use a region with a default VPC and a public subnet. If SSM denies access to the public image parameter, the script reports the AWS error code and uses EC2 DescribeImages. A successful fallback needs no IAM changes. Keep AWS credentials out of the repository.
 
 Choose an Ollama model that supports tool calling. Deploy and connect in one command.
 
@@ -24,7 +24,7 @@ python deploy.py --model qwen2.5:3b --instance-type t3.large
 
 Open [OpenWeight Cloud](http://127.0.0.1:8787) when the terminal reports that the tunnel is running. Keep the terminal open. The app, model, files and shell run on EC2. The SSH tunnel only forwards the browser connection.
 
-- The script builds the UI locally, provisions the instance, installs Ollama, pulls your model, configures Apache and FastAPI, checks the model list and starts SSH forwarding. You do not need Ollama on your laptop for EC2 deployment.
+- The script builds the UI locally, provisions the instance, installs Ollama, pulls your model, upgrades pip in the backend virtual environment and configures Apache and FastAPI. It waits up to five minutes for the API to report the selected model as available. The summary shows elapsed deployment time before SSH forwarding starts. You do not need Ollama on your laptop for EC2 deployment.
 - The defaults are `qwen2.5:0.5b`, `t3.medium` and a 20 GB gp3 root volume. Size the instance and disk for the model. Small models may struggle with tool calls. The health check verifies model availability, not inference quality or memory fit.
 - The security group allows SSH only. The default SSH source is `0.0.0.0/0`. Supply `--ssh-cidr YOUR_PUBLIC_IPV4/32` to restrict access. Keep your private key and `.deploy/state.json` safe.
 - Copy `deploy/config.example.json` to `deploy/config.json` for personal defaults. CLI flags take precedence. Use `python deploy.py --help` for options.
@@ -96,9 +96,11 @@ Use one FastAPI worker and a private machine. Anyone who can reach the app can r
 From the repository root with the Python environment activated and frontend dependencies installed:
 
 ```sh
+python -m pip install -r deploy/requirements.txt -r backend/requirements.txt
 cd backend
 python -m unittest discover -s tests -v
 cd ../frontend
+npm audit
 npm run lint
 npm run build
 ```

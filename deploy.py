@@ -277,8 +277,16 @@ def find_ami(ssm: Any, ec2: Any) -> str:
 
     try:
         return ssm.get_parameter(Name=AMI_PARAMETER)["Parameter"]["Value"]
-    except ClientError:
-        print("SSM AMI lookup failed; falling back to EC2 DescribeImages...", flush=True)
+    except ClientError as error:
+        details = error.response.get("Error", {})
+        code = details.get("Code", "Unknown")
+        message = {
+            "AccessDenied": "The deployment identity cannot call ssm:GetParameter.",
+            "AccessDeniedException": "The deployment identity cannot call ssm:GetParameter.",
+            "ParameterNotFound": "The public AMI parameter was not found in this region.",
+        }.get(code, "SSM could not resolve the public AMI parameter.")
+        print(f"SSM GetParameter failed for {AMI_PARAMETER} ({code}). {message}", flush=True)
+        print("Looking up the latest Amazon Linux 2023 AMI using EC2 DescribeImages.", flush=True)
 
     # Read every matching page before comparing image creation dates.
     pages = ec2.get_paginator("describe_images").paginate(
@@ -298,6 +306,7 @@ def find_ami(ssm: Any, ec2: Any) -> str:
     if not images:
         raise RuntimeError("No available non-minimal Amazon Linux 2023 x86_64 AMI was found.")
     latest_image = max(images, key=lambda image: image["CreationDate"])
+    print("EC2 fallback selected {}.".format(latest_image["ImageId"]), flush=True)
     return latest_image["ImageId"]
 
 
@@ -423,21 +432,11 @@ def upload_app_files(public_ip: str, key_path: Path) -> None:
         for directory in ("backend", "deploy"):
             (stage / directory).mkdir()
         for file in [*ROOT.glob("backend/*.py"), ROOT / "backend/requirements.txt",
-                     ROOT / "deploy/chatbot-api.service", ROOT / "deploy/httpd-chatbot.conf"]:
+                     ROOT / "deploy/check_health.py", ROOT / "deploy/chatbot-api.service",
+                     ROOT / "deploy/httpd-chatbot.conf"]:
             shutil.copyfile(file, stage / file.relative_to(ROOT))
         shutil.copytree(ROOT / "frontend/dist", stage / "dist")
         run_command(scp, cwd=stage)
-
-
-def health_check_command(model_name: str) -> str:
-    # Check both the API status and the selected model name from the JSON response.
-    expected_model = shlex.quote(model_name)
-    return (
-        "curl --fail --silent http://127.0.0.1/api/health | "
-        "python3 -c 'import json,sys; d=json.load(sys.stdin); "
-        "print(json.dumps(d)); sys.exit(0 if d.get(\"ok\") is True "
-        "and d.get(\"model\") == sys.argv[1] else 1)' {}"
-    ).format(expected_model)
 
 
 def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> None:
@@ -445,7 +444,6 @@ def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> No
     ssh = ssh_base(key_path)
     env_base64 = base64.b64encode(make_env_file(options).encode("utf-8")).decode("ascii")
     model = shlex.quote(options["model"])
-    health_check = health_check_command(options["model"])
     setup_script = "\n".join(
         [
             "set -e",
@@ -465,11 +463,12 @@ def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> No
             "sudo install -d -m 700 -o mini -g mini /var/lib/mini",
             "sudo cp -r ~/chatbot-upload/backend/. /opt/chatbot/backend/",
             "sudo python3 -m venv /opt/chatbot/backend/.venv",
-            "sudo /opt/chatbot/backend/.venv/bin/pip install -r /opt/chatbot/backend/requirements.txt",
+            "sudo /opt/chatbot/backend/.venv/bin/python -m pip install --upgrade pip",
+            "sudo /opt/chatbot/backend/.venv/bin/python -m pip install -r /opt/chatbot/backend/requirements.txt",
             "echo {} | base64 -d | sudo tee /opt/chatbot/backend/.env >/dev/null".format(env_base64),
             "sudo chown root:root /opt/chatbot/backend/.env",
             "sudo chmod 640 /opt/chatbot/backend/.env",
-            "echo '[EC2 5/5] Configuring Apache httpd, systemd service, and checking /api/health...'",
+            "echo '[EC2 5/5] Configuring Apache httpd and starting the API service...'",
             "sudo cp -r ~/chatbot-upload/dist/. /var/www/chatbot/",
             "sudo chmod -R a+rX /var/www/chatbot",
             "sudo cp ~/chatbot-upload/deploy/chatbot-api.service /etc/systemd/system/",
@@ -480,22 +479,16 @@ def provision_ec2(public_ip: str, key_path: Path, options: Dict[str, Any]) -> No
             "sudo httpd -t",
             "sudo systemctl daemon-reload",
             "sudo systemctl enable --now chatbot-api httpd",
-            "verified=0",
-            "for attempt in $(seq 1 60); do",
-            "  if {}; then verified=1; break; fi".format(health_check),
-            "  sleep 5",
-            "done",
-            "test \"$verified\" -eq 1",
         ]
     )
     run_command(ssh + [host, setup_script], label="Running the EC2 setup steps above...")
 
 
 def verify_deployment(public_ip: str, key_path: Path, model_name: str) -> None:
-    # Repeat the health check as a final, separately numbered deployment step.
+    command = "python3 ~/chatbot-upload/deploy/check_health.py " + shlex.quote(model_name)
     run_command(
-        ssh_base(key_path) + [remote_host(public_ip), health_check_command(model_name)],
-        label="Checking the live /api/health response...",
+        ssh_base(key_path) + [remote_host(public_ip), command],
+        label="Waiting up to 5 minutes for /api/health and the selected model...",
     )
 
 
@@ -508,6 +501,7 @@ def build_frontend() -> None:
 
 
 def deploy(options: Dict[str, Any]) -> None:
+    started = time.monotonic()
     print_deployment_checklist()
     # Import boto3 only for deploy/destroy so --help works without extra packages.
     try:
@@ -578,6 +572,16 @@ def deploy(options: Dict[str, Any]) -> None:
     step(7, 7, "Verifying /api/health")
     verify_deployment(public_ip, key_path, options["model"])
 
+    elapsed = round(time.monotonic() - started)
+    minutes, seconds = divmod(elapsed, 60)
+    print(
+        f"\nOpenWeight Cloud deployed in {minutes}m {seconds:02d}s\n"
+        f"  Region     {region}\n"
+        f"  Instance   {instance_id} ({options['instance_type']})\n"
+        f"  Model      {options['model']}\n"
+        "  Health     Passed",
+        flush=True,
+    )
     connect(state)
 
 
